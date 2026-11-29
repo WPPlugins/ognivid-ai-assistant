@@ -127,8 +127,15 @@ class Ognivid_AI_Brief {
 	 *
 	 * @return int|WP_Error post ID
 	 */
-	public static function submit( $brief, $source, $transcript = '' ) {
+	public static function submit( $brief, $source, $transcript = '', $extra = array() ) {
 		$b = self::normalize( $brief );
+		/**
+		 * Filters a brief before it is saved, rendered and emailed.
+		 *
+		 * @param array  $b      Normalized brief.
+		 * @param string $source 'ai' or 'form'.
+		 */
+		$b = self::normalize( apply_filters( 'ognivid_ai_brief', $b, $source ) );
 		if ( ! is_email( $b['customer']['email'] ) ) {
 			return new WP_Error( 'email', 'invalid email' );
 		}
@@ -151,6 +158,10 @@ class Ognivid_AI_Brief {
 		update_post_meta( $post_id, '_ognivid_ai_source', $source );
 		update_post_meta( $post_id, '_ognivid_ai_ref', $ref );
 		update_post_meta( $post_id, '_ognivid_ai_status', 'new' );
+		update_post_meta( $post_id, '_ognivid_ai_email', strtolower( $b['customer']['email'] ) );
+		if ( ! empty( $extra['consent'] ) ) {
+			update_post_meta( $post_id, '_ognivid_ai_consent', gmdate( 'c' ) );
+		}
 		if ( $transcript ) {
 			update_post_meta( $post_id, '_ognivid_ai_transcript', wp_slash( $transcript ) );
 		}
@@ -159,7 +170,79 @@ class Ognivid_AI_Brief {
 			update_post_meta( $post_id, '_ognivid_ai_pdf', $pdf );
 		}
 		self::send_emails( $b, $ref, $source, $pdf, $transcript );
+		/**
+		 * Fires after a brief has been saved and emailed.
+		 *
+		 * @param int    $post_id    Brief post ID.
+		 * @param array  $b          Normalized brief.
+		 * @param string $source     'ai' or 'form'.
+		 * @param string $ref        Reference (OGN-YYMMDD-ID).
+		 * @param string $transcript Conversation transcript ('' for the form).
+		 */
+		do_action( 'ognivid_ai_brief_created', $post_id, $b, $source, $ref, $transcript );
 		return $post_id;
+	}
+
+	/** Index customer emails of briefs saved before 2.1 (used for privacy export/erase). */
+	public static function backfill_email_meta() {
+		$ids = get_posts(
+			array(
+				'post_type'      => self::CPT,
+				'post_status'    => 'any',
+				'posts_per_page' => -1,
+				'fields'         => 'ids',
+				'meta_query'     => array( array( 'key' => '_ognivid_ai_email', 'compare' => 'NOT EXISTS' ) ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+			)
+		);
+		foreach ( $ids as $id ) {
+			$b = json_decode( (string) get_post_meta( $id, '_ognivid_ai_brief', true ), true );
+			if ( ! empty( $b['customer']['email'] ) ) {
+				update_post_meta( $id, '_ognivid_ai_email', strtolower( sanitize_email( $b['customer']['email'] ) ) );
+			}
+		}
+	}
+
+	/** Daily retention job. */
+	public static function schedule_cleanup() {
+		if ( ! wp_next_scheduled( 'ognivid_ai_cleanup' ) ) {
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', 'ognivid_ai_cleanup' );
+		}
+	}
+
+	/** Delete briefs older than the retention period (Settings → Privacy). */
+	public static function cleanup() {
+		$days = (int) Ognivid_AI_Settings::get( 'retention_days' );
+		if ( $days < 1 ) {
+			return;
+		}
+		$ids = get_posts(
+			array(
+				'post_type'      => self::CPT,
+				'post_status'    => 'any',
+				'posts_per_page' => 200,
+				'fields'         => 'ids',
+				'date_query'     => array( array( 'before' => gmdate( 'Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS ), 'column' => 'post_date_gmt' ) ),
+			)
+		);
+		foreach ( $ids as $id ) {
+			wp_delete_post( $id, true );
+		}
+	}
+
+	/**
+	 * Remove the PDF file when a brief is permanently deleted.
+	 *
+	 * @param int $post_id Post ID.
+	 */
+	public static function delete_files( $post_id ) {
+		if ( self::CPT !== get_post_type( $post_id ) ) {
+			return;
+		}
+		$pdf = (string) get_post_meta( $post_id, '_ognivid_ai_pdf', true );
+		$dir = trailingslashit( wp_upload_dir()['basedir'] ) . 'ognivid-ai-briefs/';
+		if ( '' !== $pdf && 0 === strpos( wp_normalize_path( $pdf ), wp_normalize_path( $dir ) ) && file_exists( $pdf ) ) {
+			wp_delete_file( $pdf );
+		}
 	}
 
 	private static function list_html( $items, $none ) {
@@ -510,6 +593,10 @@ class Ognivid_AI_Brief {
 			echo '<option value="' . esc_attr( $k ) . '"' . selected( $cur, $k, false ) . '>' . esc_html( $l ) . '</option>';
 		}
 		echo '</select></p>';
+		$webhook = (string) get_post_meta( $post->ID, '_ognivid_ai_webhook', true );
+		if ( '' !== $webhook ) {
+			echo '<p><strong>Webhook:</strong> ' . esc_html( $webhook ) . '</p>';
+		}
 		echo '<p><label for="ognivid_ai_note_field"><strong>Internal note</strong></label><textarea id="ognivid_ai_note_field" name="ognivid_ai_note_field" rows="5" style="width:100%">' . esc_textarea( (string) get_post_meta( $post->ID, '_ognivid_ai_note', true ) ) . '</textarea></p>';
 		$b = json_decode( (string) get_post_meta( $post->ID, '_ognivid_ai_brief', true ), true );
 		if ( $b ) {

@@ -1,0 +1,13 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "ognivid-ai/assistant",
+	"title": "OGNIVID AI Assistant",
+	"category": "widgets",
+	"icon": "format-chat",
+	"description": "Embed the AI project assistant (chat + brief form) inside the page.",
+	"keywords": [ "chat", "ai", "brief", "contact", "lead" ],
+	"textdomain": "ognivid-ai-assistant",
+	"supports": { "html": false, "multiple": false, "reusable": false },
+	"editorScript": "file:./index.js"
+}

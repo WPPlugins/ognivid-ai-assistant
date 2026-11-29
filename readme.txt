@@ -4,7 +4,7 @@ Tags: ai, chatbot, lead generation, claude, openai
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.0.0
+Stable tag: 2.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,12 @@ You receive the brief as an HTML email with a PDF attached, the customer receive
 * **AI Briefs inbox** in wp-admin: customer, urgency, source and status columns, unread badge, status filter, full transcript, PDF download, internal notes, one-click reply by email or WhatsApp.
 * **Your business, your words**: business name, description, services, extra instructions and greeting are all set in the settings, so the assistant talks about *your* business.
 * **9 AI providers**: Anthropic Claude (default), OpenAI, Google Gemini, Mistral, DeepSeek, xAI, Groq, OpenRouter, or any OpenAI-compatible endpoint.
+* **WordPress AI (7.0+)**: use the AI connection you already set up in WordPress (Settings → Connectors). No separate API key needed.
+* **Embed anywhere**: floating chat button, or place the chat inside a page with the **OGNIVID AI Assistant** block or the `[ognivid_ai_assistant]` shortcode.
+* **Webhook**: send every new brief as JSON to Zapier, Make, n8n or your own endpoint, with an optional HMAC signature.
+* **Privacy tools**: optional consent checkbox, automatic deletion after a number of days, and support for Tools → Export / Erase Personal Data.
+* **Spam protection**: optional Cloudflare Turnstile check, on top of the built-in limits and honeypot.
+* **Developer hooks**: `ognivid_ai_brief_created`, `ognivid_ai_brief`, `ognivid_ai_system_prompt`, `ognivid_ai_webhook_payload`, `ognivid_ai_widget_visible` and more.
 * **Never loses a lead**: if no AI provider is configured, the provider fails, credit runs out or the daily limit is reached, visitors get a short form instead and you still receive the brief.
 * **Bilingual widget**: English and Indonesian, following the page language.
 * **Safeguards**: conversation history kept on the server, same-origin check, per-conversation, per-visitor and daily limits, honeypot on the form, test mode, and private PDF storage.
@@ -47,6 +53,12 @@ The provider you choose processes this data under its own terms:
 * **Groq**, api.groq.com. [Terms](https://groq.com/terms-of-use), [Privacy policy](https://groq.com/privacy-policy)
 * **OpenRouter**, openrouter.ai. [Terms](https://openrouter.ai/terms), [Privacy policy](https://openrouter.ai/privacy)
 * **Custom endpoint**: any OpenAI-compatible URL you enter yourself; that service's own terms apply.
+
+With the provider set to **WordPress AI**, the plugin sends the same data through the WordPress AI Client to the AI service connected in Settings → Connectors (WordPress 7.0+); that service's terms apply.
+
+**Webhook (optional).** If you enter a webhook URL in the settings, each new brief (customer details, brief fields, reference and the conversation transcript) is sent as JSON to that URL when it is created. Nothing is sent while the field is empty. The service you choose (for example Zapier, Make or n8n) processes the data under its own terms.
+
+**Cloudflare Turnstile (optional).** If you enter a Turnstile site key and secret key, the widget loads Cloudflare's Turnstile script (challenges.cloudflare.com) after the visitor opens or interacts with the chat, and the server verifies the resulting token with Cloudflare when a new conversation starts or the form is sent. Cloudflare receives the usual browser information needed for the check and the visitor's IP address. Nothing is loaded while the keys are empty. [Turnstile terms](https://www.cloudflare.com/website-terms/), [Privacy policy](https://www.cloudflare.com/privacypolicy/)
 
 Briefs are delivered with WordPress's own `wp_mail()` function, through whatever mail setup your site uses.
 
@@ -82,6 +94,18 @@ The chat switches to a short form automatically. You still receive the brief by 
 
 Requests must come from your own site, and you can limit messages per conversation, characters per message, messages per visitor per hour and AI conversations per day.
 
+= Can I put the chat inside a page instead of the floating button? =
+
+Yes. Add the **OGNIVID AI Assistant** block, or the shortcode `[ognivid_ai_assistant]`, to any page. On that page the floating button is hidden.
+
+= How do I send briefs to Google Sheets, a CRM or Slack? =
+
+Enter a webhook URL (for example from Zapier, Make or n8n) under Settings → OGNIVID AI Assistant → Integrations and click "Send a test brief". Every new brief is posted to that URL as JSON.
+
+= How do I handle data requests and deletion? =
+
+Briefs appear in Tools → Export Personal Data and Tools → Erase Personal Data (by the customer's email address). You can also set "Keep briefs for" a number of days so old briefs and their PDFs are deleted automatically, and require a consent checkbox before visitors can chat.
+
 = Is it translated? =
 
 The chat widget is in English and Indonesian and follows the page language. The admin screens are in English.
@@ -94,6 +118,16 @@ The chat widget is in English and Indonesian and follows the page language. The 
 4. The settings page: business profile and AI provider.
 
 == Changelog ==
+
+= 2.1.0 =
+* New: "WordPress AI" provider that uses the WordPress AI Client (WordPress 7.0+), with no separate API key.
+* New: OGNIVID AI Assistant block and `[ognivid_ai_assistant]` shortcode to embed the chat in a page.
+* New: webhook for new briefs (Zapier, Make, n8n…) with optional HMAC signature and a test button.
+* New: privacy tools: consent checkbox, automatic deletion after N days, personal data exporter and eraser, suggested privacy policy text.
+* New: optional Cloudflare Turnstile spam check.
+* New: developer hooks (`ognivid_ai_brief_created`, `ognivid_ai_brief`, `ognivid_ai_system_prompt`, `ognivid_ai_webhook_payload`, `ognivid_ai_widget_visible`, `ognivid_ai_settings_sections`, `ognivid_ai_sanitize_settings`).
+* Fix: the service list in the fallback form now uses the services from your settings.
+* Fix: a brief's PDF is deleted together with the brief.
 
 = 2.0.0 =
 * Business profile settings (name, description, services, extra instructions, greeting) so the plugin works for any business.
@@ -113,6 +147,9 @@ The chat widget is in English and Indonesian and follows the page language. The 
 * First release.
 
 == Upgrade Notice ==
+
+= 2.1.0 =
+Adds WordPress AI support, an embeddable block/shortcode, webhook, privacy tools and Turnstile. Existing settings and briefs are kept.
 
 = 2.0.0 =
 Adds business profile settings. Existing settings and briefs are migrated automatically.

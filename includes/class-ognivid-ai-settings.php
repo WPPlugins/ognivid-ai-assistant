@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Ognivid_AI_Settings {
 
 	const OPTION     = 'ognivid_ai_settings';
-	const DB_VERSION = 2;
+	const DB_VERSION = 3;
 
 	/**
 	 * Default settings. Business details start from the site's own name and admin email.
@@ -46,7 +46,32 @@ class Ognivid_AI_Settings {
 			'hourly_per_ip'    => 40,
 			'daily_sessions'   => 60,
 			'copy_to_customer' => 1,
+			'webhook_url'      => '',
+			'webhook_secret'   => '',
+			'require_consent'  => 0,
+			'consent_en'       => '',
+			'consent_id'       => '',
+			'retention_days'   => 0,
+			'turnstile_site'   => '',
+			'turnstile_secret' => '',
 		);
+	}
+
+	/**
+	 * Consent text in the visitor's language (falls back to a default that links the site's privacy policy).
+	 *
+	 * @param string $lang en|id.
+	 * @return string
+	 */
+	public static function consent_text( $lang ) {
+		$o   = self::get();
+		$txt = trim( (string) ( 'id' === $lang ? $o['consent_id'] : $o['consent_en'] ) );
+		if ( '' !== $txt ) {
+			return $txt;
+		}
+		return 'id' === $lang
+			? 'Saya setuju data yang saya kirim di chat ini diproses untuk menanggapi permintaan saya.'
+			: 'I agree that the information I share in this chat is processed to respond to my request.';
 	}
 
 	/**
@@ -82,13 +107,22 @@ class Ognivid_AI_Settings {
 		update_option( 'ognivid_ai_db_version', self::DB_VERSION, false );
 		Ognivid_AI_Brief::register_post_type();
 		Ognivid_AI_Brief::ensure_storage();
+		Ognivid_AI_Brief::schedule_cleanup();
 	}
 
 	/**
 	 * One-time upgrade from the 1.x storage names (oaa_*), used by early installs.
 	 */
 	public static function maybe_upgrade() {
-		if ( (int) get_option( 'ognivid_ai_db_version', 0 ) >= self::DB_VERSION ) {
+		$from = (int) get_option( 'ognivid_ai_db_version', 0 );
+		if ( $from >= self::DB_VERSION ) {
+			return;
+		}
+		if ( $from >= 2 ) {
+			// 2.0 → 2.1: index customer emails (privacy export/erase) and schedule the retention job.
+			Ognivid_AI_Brief::backfill_email_meta();
+			Ognivid_AI_Brief::schedule_cleanup();
+			update_option( 'ognivid_ai_db_version', self::DB_VERSION, false );
 			return;
 		}
 		global $wpdb;
@@ -106,6 +140,8 @@ class Ognivid_AI_Settings {
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery
 		delete_option( 'oaa_settings' );
 		delete_option( 'oaa_salt' );
+		Ognivid_AI_Brief::backfill_email_meta();
+		Ognivid_AI_Brief::schedule_cleanup();
 		update_option( 'ognivid_ai_db_version', self::DB_VERSION, false );
 	}
 
@@ -173,7 +209,32 @@ class Ognivid_AI_Settings {
 			$v         = isset( $in[ $k ] ) ? absint( $in[ $k ] ) : $d[ $k ];
 			$out[ $k ] = max( $r[0], min( $r[1], $v ) );
 		}
-		return $out;
+
+		$url                   = isset( $in['webhook_url'] ) ? esc_url_raw( trim( $in['webhook_url'] ), array( 'https', 'http' ) ) : '';
+		$out['webhook_url']    = $url;
+		$out['webhook_secret'] = isset( $in['webhook_secret'] ) ? sanitize_text_field( trim( $in['webhook_secret'] ) ) : '';
+
+		$out['require_consent'] = empty( $in['require_consent'] ) ? 0 : 1;
+		foreach ( array( 'consent_en', 'consent_id' ) as $k ) {
+			$out[ $k ] = isset( $in[ $k ] ) ? mb_substr( sanitize_text_field( $in[ $k ] ), 0, 400 ) : '';
+		}
+		$out['retention_days'] = isset( $in['retention_days'] ) ? min( 3650, absint( $in['retention_days'] ) ) : 0;
+
+		$out['turnstile_site'] = isset( $in['turnstile_site'] ) ? sanitize_text_field( trim( $in['turnstile_site'] ) ) : '';
+		// Keep the stored secret when the field is left blank.
+		$ts                      = isset( $in['turnstile_secret'] ) ? trim( $in['turnstile_secret'] ) : '';
+		$out['turnstile_secret'] = '' === $ts ? $old['turnstile_secret'] : sanitize_text_field( $ts );
+		if ( '' === $out['turnstile_site'] ) {
+			$out['turnstile_secret'] = ''; // Removing the site key turns Turnstile off.
+		}
+
+		/**
+		 * Filters the sanitized settings before they are saved (for add-ons that store extra keys).
+		 *
+		 * @param array $out Sanitized settings.
+		 * @param array $in  Raw input.
+		 */
+		return (array) apply_filters( 'ognivid_ai_sanitize_settings', $out, $in );
 	}
 
 	/** Render the settings page. */
@@ -231,7 +292,10 @@ class Ognivid_AI_Settings {
 								<option value="<?php echo esc_attr( $k ); ?>" <?php selected( $o['provider'], $k ); ?>><?php echo esc_html( $pv['label'] ); ?></option>
 							<?php endforeach; ?>
 						</select>
-						<p class="description">If the provider fails, runs out of credit or hits the daily limit, visitors automatically get the brief form instead. No data is sent to any provider until you add an API key.</p>
+						<p class="description">If the provider fails, runs out of credit or hits the daily limit, visitors automatically get the brief form instead. No data is sent to any provider until you add an API key (or, for WordPress AI, until a connection is set up in WordPress).</p>
+						<?php if ( 'wordpress' === $o['provider'] ) : ?>
+							<p class="description"><strong>WordPress AI:</strong> <?php echo Ognivid_AI_Provider::wordpress_ai_available() ? '✅ ' . esc_html( 'A text model is available. API key and model below are not used.' ) : '⚠️ ' . esc_html( 'Not available. It needs WordPress 7.0+ with an AI provider connected under Settings → Connectors. Until then visitors get the form.' ); ?></p>
+						<?php endif; ?>
 					</td></tr>
 					<tr><th scope="row">API key</th><td>
 						<input type="password" autocomplete="new-password" class="regular-text" name="<?php echo esc_attr( $field( 'api_key' ) ); ?>" value="" placeholder="<?php echo esc_attr( $o['api_key'] ? 'Saved (…' . substr( $o['api_key'], -4 ) . '). Leave blank to keep.' : 'Paste your API key' ); ?>">
@@ -267,6 +331,44 @@ class Ognivid_AI_Settings {
 					<tr><th scope="row">Accent colour</th><td><input type="text" class="small-text" name="<?php echo esc_attr( $field( 'accent' ) ); ?>" value="<?php echo esc_attr( $o['accent'] ); ?>" pattern="#[0-9a-fA-F]{6}"> <span class="description">Hex colour for buttons and highlights.</span></td></tr>
 				</table>
 
+				<h2 class="title">Integrations</h2>
+				<table class="form-table" role="presentation">
+					<tr><th scope="row"><label for="oaa-wh">Webhook URL</label></th><td>
+						<input id="oaa-wh" type="url" class="regular-text" name="<?php echo esc_attr( $field( 'webhook_url' ) ); ?>" value="<?php echo esc_attr( $o['webhook_url'] ); ?>" placeholder="https://hooks.zapier.com/…">
+						<p class="description">Optional. Each new brief is sent here as JSON (POST), for example to Zapier, Make or n8n. Nothing is sent while this is empty.</p>
+						<?php if ( $o['webhook_url'] ) : ?>
+							<p><a class="button" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=ognivid_ai_test_webhook' ), 'ognivid_ai_test_webhook' ) ); ?>">Send a test brief to the webhook</a></p>
+						<?php endif; ?>
+					</td></tr>
+					<tr><th scope="row"><label for="oaa-whs">Webhook secret</label></th><td>
+						<input id="oaa-whs" type="text" class="regular-text" name="<?php echo esc_attr( $field( 'webhook_secret' ) ); ?>" value="<?php echo esc_attr( $o['webhook_secret'] ); ?>" autocomplete="off">
+						<p class="description">Optional. If set, each request carries an <code>X-OGNIVID-Signature</code> header: <code>sha256=</code> HMAC of the request body with this secret.</p>
+					</td></tr>
+				</table>
+
+				<h2 class="title">Privacy</h2>
+				<table class="form-table" role="presentation">
+					<tr><th scope="row">Consent</th><td>
+						<label><input type="checkbox" name="<?php echo esc_attr( $field( 'require_consent' ) ); ?>" value="1" <?php checked( $o['require_consent'] ); ?>> Ask visitors to tick a consent box before they can chat or send the form</label>
+						<input type="text" class="large-text" name="<?php echo esc_attr( $field( 'consent_en' ) ); ?>" value="<?php echo esc_attr( $o['consent_en'] ); ?>" placeholder="<?php echo esc_attr( self::consent_text( 'en' ) ); ?>" style="margin-top:6px">
+						<input type="text" class="large-text" name="<?php echo esc_attr( $field( 'consent_id' ) ); ?>" value="<?php echo esc_attr( $o['consent_id'] ); ?>" placeholder="<?php echo esc_attr( self::consent_text( 'id' ) ); ?>" style="margin-top:6px">
+						<p class="description">English and Indonesian consent text (leave empty for the defaults shown). A link to your privacy policy page is added automatically when one is set in Settings → Privacy.</p>
+					</td></tr>
+					<tr><th scope="row"><label for="oaa-ret">Keep briefs for</label></th><td>
+						<input id="oaa-ret" type="number" min="0" max="3650" class="small-text" name="<?php echo esc_attr( $field( 'retention_days' ) ); ?>" value="<?php echo esc_attr( $o['retention_days'] ); ?>"> days
+						<p class="description">0 = keep forever. When set, briefs older than this (and their PDFs) are deleted automatically once a day. Visitors can also ask for their data via Tools → Export / Erase Personal Data.</p>
+					</td></tr>
+				</table>
+
+				<h2 class="title">Spam protection</h2>
+				<table class="form-table" role="presentation">
+					<tr><th scope="row">Cloudflare Turnstile</th><td>
+						<input type="text" class="regular-text" name="<?php echo esc_attr( $field( 'turnstile_site' ) ); ?>" value="<?php echo esc_attr( $o['turnstile_site'] ); ?>" placeholder="Site key"><br>
+						<input type="password" autocomplete="new-password" class="regular-text" name="<?php echo esc_attr( $field( 'turnstile_secret' ) ); ?>" value="" placeholder="<?php echo esc_attr( $o['turnstile_secret'] ? 'Secret saved. Leave blank to keep.' : 'Secret key' ); ?>" style="margin-top:6px">
+						<p class="description">Optional and free: create a Turnstile widget in your Cloudflare dashboard. When both keys are set, visitors pass an invisible check before a new chat starts and before the form is sent. Leave empty to rely on the built-in limits and honeypot.</p>
+					</td></tr>
+				</table>
+
 				<h2 class="title">Limits</h2>
 				<table class="form-table" role="presentation">
 					<tr><th scope="row">Abuse protection</th><td>
@@ -276,8 +378,19 @@ class Ognivid_AI_Settings {
 						<label>AI conversations per day (whole site) <input type="number" min="1" max="5000" name="<?php echo esc_attr( $field( 'daily_sessions' ) ); ?>" value="<?php echo esc_attr( $o['daily_sessions'] ); ?>" class="small-text"></label>
 					</td></tr>
 				</table>
-				<?php submit_button(); ?>
+				<?php
+				/**
+				 * Fires at the end of the settings form, for add-ons that add their own sections.
+				 *
+				 * @param array  $o     Current settings.
+				 * @param string $field Option name used for field names (ognivid_ai_settings).
+				 */
+				do_action( 'ognivid_ai_settings_sections', $o, $n );
+				submit_button();
+				?>
 			</form>
+			<h2 class="title">Embed the chat in a page</h2>
+			<p>Besides the floating button, you can place the chat inside any page with the <strong>OGNIVID AI Assistant</strong> block or the shortcode <code>[ognivid_ai_assistant]</code>. The floating button is hidden on pages that contain the embedded chat.</p>
 		</div>
 		<?php
 	}

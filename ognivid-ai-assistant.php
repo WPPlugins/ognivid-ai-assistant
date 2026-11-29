@@ -1,9 +1,9 @@
 <?php
 /**
  * Plugin Name: OGNIVID AI Assistant
- * Plugin URI: https://github.com/diimasogan/ognivid-ai-assistant
+ * Plugin URI: https://wordpress.org/plugins/ognivid-ai-assistant/
  * Description: AI intake assistant that interviews website visitors about their project and emails you a structured project brief (HTML + PDF). Works with Claude, OpenAI and other AI providers, with a no-AI form fallback.
- * Version: 2.0.0
+ * Version: 2.1.0
  * Author: Dimas Agung Prakasa
  * Author URI: https://diimasogan.github.io/
  * Requires at least: 6.0
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'OGNIVID_AI_VERSION', '2.0.0' );
+define( 'OGNIVID_AI_VERSION', '2.1.0' );
 define( 'OGNIVID_AI_FILE', __FILE__ );
 define( 'OGNIVID_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'OGNIVID_AI_URL', plugin_dir_url( __FILE__ ) );
@@ -28,8 +28,18 @@ require_once OGNIVID_AI_DIR . 'includes/class-ognivid-ai-settings.php';
 require_once OGNIVID_AI_DIR . 'includes/class-ognivid-ai-provider.php';
 require_once OGNIVID_AI_DIR . 'includes/class-ognivid-ai-brief.php';
 require_once OGNIVID_AI_DIR . 'includes/class-ognivid-ai-chat.php';
+require_once OGNIVID_AI_DIR . 'includes/class-ognivid-ai-integrations.php';
+require_once OGNIVID_AI_DIR . 'includes/class-ognivid-ai-privacy.php';
 
 register_activation_hook( __FILE__, array( 'Ognivid_AI_Settings', 'activate' ) );
+register_deactivation_hook( __FILE__, 'ognivid_ai_deactivate' );
+
+/**
+ * Deactivation: stop the daily retention job.
+ */
+function ognivid_ai_deactivate() {
+	wp_clear_scheduled_hook( 'ognivid_ai_cleanup' );
+}
 
 add_action( 'init', array( 'Ognivid_AI_Brief', 'register_post_type' ) );
 add_action( 'admin_menu', array( 'Ognivid_AI_Settings', 'admin_menu' ) );
@@ -48,3 +58,15 @@ add_filter( 'post_class', array( 'Ognivid_AI_Brief', 'row_class' ), 10, 3 );
 add_action( 'rest_api_init', array( 'Ognivid_AI_Chat', 'routes' ) );
 add_action( 'wp_enqueue_scripts', array( 'Ognivid_AI_Chat', 'enqueue' ) );
 add_action( 'wp_footer', array( 'Ognivid_AI_Chat', 'render_root' ) );
+add_action( 'init', array( 'Ognivid_AI_Chat', 'register_embed' ) );
+
+// Integrations, privacy and retention (2.1).
+add_action( 'ognivid_ai_brief_created', array( 'Ognivid_AI_Integrations', 'on_brief' ), 10, 5 );
+add_action( 'ognivid_ai_send_webhook', array( 'Ognivid_AI_Integrations', 'deliver' ) );
+add_action( 'admin_post_ognivid_ai_test_webhook', array( 'Ognivid_AI_Integrations', 'test' ) );
+add_action( 'admin_notices', array( 'Ognivid_AI_Integrations', 'notice' ) );
+add_filter( 'wp_privacy_personal_data_exporters', array( 'Ognivid_AI_Privacy', 'exporters' ) );
+add_filter( 'wp_privacy_personal_data_erasers', array( 'Ognivid_AI_Privacy', 'erasers' ) );
+add_action( 'admin_init', array( 'Ognivid_AI_Privacy', 'policy_content' ) );
+add_action( 'ognivid_ai_cleanup', array( 'Ognivid_AI_Brief', 'cleanup' ) );
+add_action( 'before_delete_post', array( 'Ognivid_AI_Brief', 'delete_files' ) );

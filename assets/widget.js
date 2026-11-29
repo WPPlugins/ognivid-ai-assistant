@@ -4,6 +4,7 @@
   var CFG = window.ognividAiCfg || {};
   var root = document.getElementById('oaa-root');
   if (!root || !CFG.rest) return;
+  var INLINE = root.hasAttribute('data-oaa-inline');
 
   var BRAND = CFG.brand || 'our';
   var LANG = (document.documentElement.lang || '').toLowerCase().indexOf('id') === 0 ? 'id' : 'en';
@@ -15,8 +16,9 @@
       ph: 'Type your message…', send: 'Send', thinking: 'Typing…', toForm: 'Prefer a short form?', toChat: 'Back to chat',
       newChat: 'New chat', err: 'Connection problem. Please try again.', test: 'Test mode: only admins see this',
       f: { name: 'Name *', email: 'Email *', company: 'Company', phone: 'Phone / WhatsApp', title: 'Project title', problem: 'What do you need help with? *', systems: 'Current systems / tools', service: 'Service', urgency: 'Urgency', timeline: 'Desired timeline', budget: 'Budget range', submit: 'Send brief', sending: 'Sending…',
-        services: ['Managed File Transfer', 'Integration & AI Agents', 'Data & Dashboards', 'Other'], urg: { low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical' } },
-      wa: 'Chat on WhatsApp'
+        urg: { low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical' } },
+      wa: 'Chat on WhatsApp', other: 'Other', consent: CFG.consentEn || '', privacyLink: 'Privacy policy',
+      needConsent: 'Please tick the consent box first.', verifying: 'Running a quick security check…'
     },
     id: {
       launch: 'Konsultasi dengan AI', title: 'Asisten ' + BRAND, sub: 'Ceritakan proyek Anda, kami siapkan brief-nya',
@@ -25,10 +27,13 @@
       ph: 'Ketik pesan Anda…', send: 'Kirim', thinking: 'Mengetik…', toForm: 'Lebih suka isi formulir?', toChat: 'Kembali ke chat',
       newChat: 'Chat baru', err: 'Koneksi bermasalah. Silakan coba lagi.', test: 'Mode uji: hanya admin yang melihat ini',
       f: { name: 'Nama *', email: 'Email *', company: 'Perusahaan', phone: 'Telepon / WhatsApp', title: 'Judul proyek', problem: 'Apa yang perlu kami bantu? *', systems: 'Sistem / tools yang dipakai', service: 'Layanan', urgency: 'Urgensi', timeline: 'Target waktu', budget: 'Kisaran anggaran', submit: 'Kirim brief', sending: 'Mengirim…',
-        services: ['Managed File Transfer', 'Integration & AI Agents', 'Data & Dashboards', 'Lainnya'], urg: { low: 'Rendah', medium: 'Sedang', high: 'Tinggi', critical: 'Kritis' } },
-      wa: 'Chat via WhatsApp'
+        urg: { low: 'Rendah', medium: 'Sedang', high: 'Tinggi', critical: 'Kritis' } },
+      wa: 'Chat via WhatsApp', other: 'Lainnya', consent: CFG.consentId || '', privacyLink: 'Kebijakan privasi',
+      needConsent: 'Mohon centang kotak persetujuan terlebih dahulu.', verifying: 'Menjalankan pemeriksaan keamanan singkat…'
     }
   }[LANG];
+  // Services come from Settings → Your business ("Other" is translated for display only).
+  var SERVICES = (CFG.services && CFG.services.length ? CFG.services : ['Other']);
 
   var store = {
     get: function (k) { try { return window.sessionStorage.getItem(k); } catch (e) { return null; } },
@@ -55,7 +60,7 @@
     return out + (inList ? '</ul>' : '');
   }
 
-  root.className = 'oaa oaa-' + (CFG.position === 'right' ? 'right' : 'left');
+  root.className = 'oaa ' + (INLINE ? 'oaa-inline' : 'oaa-' + (CFG.position === 'right' ? 'right' : 'left'));
   if (/^#[0-9a-f]{6}$/i.test(CFG.accent || '')) {
     var hx = CFG.accent.slice(1), r = parseInt(hx.substr(0, 2), 16), g = parseInt(hx.substr(2, 2), 16), bl = parseInt(hx.substr(4, 2), 16);
     root.style.setProperty('--oaa-accent', CFG.accent);
@@ -75,6 +80,8 @@
     '<div class="oaa-head"><div><div class="oaa-title"></div><div class="oaa-sub"></div></div>' +
     '<div class="oaa-actions"><button type="button" class="oaa-new" title=""></button><button type="button" class="oaa-close" aria-label="Close">×</button></div></div>' +
     '<div class="oaa-note"></div><div class="oaa-body" aria-live="polite"></div>' +
+    '<label class="oaa-consent" hidden><input type="checkbox"><span></span></label>' +
+    '<div class="oaa-ts"></div>' +
     '<form class="oaa-input"><textarea rows="1"></textarea><button type="submit"></button></form>' +
     '<div class="oaa-foot"><button type="button" class="oaa-switch"></button></div>';
   panel.querySelector('.oaa-title').textContent = T.title;
@@ -91,7 +98,57 @@
   sendBtn.textContent = T.send;
   sw.textContent = T.toForm;
   root.appendChild(panel);
-  root.appendChild(btn);
+  if (!INLINE) root.appendChild(btn);
+
+  /* ---------- consent ---------- */
+  var consented = !CFG.consent || store.get('ognivid_ai_consent') === '1';
+  var consentRow = panel.querySelector('.oaa-consent');
+  function consentLabel(span) {
+    span.textContent = T.consent + ' ';
+    if (CFG.privacy) {
+      var a = el('a', null, T.privacyLink);
+      a.href = CFG.privacy; a.target = '_blank'; a.rel = 'noopener';
+      span.appendChild(a);
+    }
+  }
+  if (CFG.consent) {
+    consentLabel(consentRow.querySelector('span'));
+    consentRow.hidden = consented;
+    consentRow.querySelector('input').addEventListener('change', function () {
+      consented = this.checked;
+      if (consented) store.set('ognivid_ai_consent', '1'); else store.del('ognivid_ai_consent');
+    });
+  }
+
+  /* ---------- Cloudflare Turnstile (loaded only after the visitor opens the chat) ---------- */
+  var tsBox = panel.querySelector('.oaa-ts'), tsToken = '', tsWidget = null, tsLoading = false;
+  function loadTurnstile() {
+    if (!CFG.turnstile || tsLoading) return;
+    tsLoading = true;
+    window.ognividAiTs = function () {
+      tsWidget = window.turnstile.render(tsBox, {
+        sitekey: CFG.turnstile, appearance: 'interaction-only', size: 'flexible',
+        callback: function (t) { tsToken = t; },
+        'expired-callback': function () { tsToken = ''; },
+        'error-callback': function () { tsToken = ''; }
+      });
+    };
+    var sc = document.createElement('script');
+    sc.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=ognividAiTs';
+    sc.async = true; sc.defer = true;
+    document.head.appendChild(sc);
+  }
+  // Calls back with a fresh token ('' when Turnstile is off or not ready after 15 s).
+  function withToken(cb) {
+    if (!CFG.turnstile) { cb(''); return; }
+    loadTurnstile();
+    var waited = 0;
+    (function wait() {
+      if (tsToken || waited > 15000) { var t = tsToken; tsToken = ''; cb(t); return; }
+      waited += 250; setTimeout(wait, 250);
+    })();
+  }
+  function resetToken() { tsToken = ''; if (window.turnstile && tsWidget !== null) { try { window.turnstile.reset(tsWidget); } catch (e) {} } }
 
   var sid = store.get('ognivid_ai_sid') || '';
   var history = [];
@@ -135,14 +192,25 @@
 
   function send(text) {
     if (busy || done || !text) return;
+    if (!consented) { bubble('bot', T.needConsent, false); consentRow.hidden = false; return; }
     bubble('user', text, true);
     ta.value = ''; autosize();
     setBusy(true);
-    fetch(CFG.rest + '/chat', { method: 'POST', credentials: 'same-origin', headers: headers(), body: JSON.stringify({ sid: sid, message: text, lang: LANG }) })
+    var start = function (cf) {
+      post(cf);
+    };
+    if (!sid && CFG.turnstile) withToken(start); else start('');
+  }
+  function post(cf) {
+    var text = history.length ? history[history.length - 1][1] : '';
+    fetch(CFG.rest + '/chat', { method: 'POST', credentials: 'same-origin', headers: headers(), body: JSON.stringify({ sid: sid, message: text, lang: LANG, consent: consented ? '1' : '', cf: cf }) })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         setBusy(false);
-        if (d.sid) { sid = d.sid; store.set('ognivid_ai_sid', sid); }
+        if (cf) resetToken();
+        if (d.need === 'consent') { consentRow.hidden = false; }
+        if (d.need === 'verify') { resetToken(); }
+        if (d.sid) { sid = d.sid; store.set('ognivid_ai_sid', sid); consentRow.hidden = true; }
         if (d.reply) bubble('bot', d.reply, true);
         if (d.done) { done = true; store.set('ognivid_ai_done', '1'); ta.disabled = true; addWaLink(); }
         if (d.mode === 'form') showForm();
@@ -161,6 +229,7 @@
   function showForm() {
     mode = 'form';
     form.hidden = true;
+    consentRow.hidden = true; // the form has its own consent box
     sw.textContent = T.toChat;
     sw.hidden = !CFG.aiOn;
     if (formBox) { formBox.hidden = false; formBox.scrollIntoView({ block: 'nearest' }); return; }
@@ -172,29 +241,40 @@
     inp('name', F.name, 'text', true); inp('email', F.email, 'email', true); inp('company', F.company); inp('phone', F.phone, 'tel'); inp('title', F.title);
     html += '<label><span>' + esc(F.problem) + '</span><textarea name="problem" rows="4" required minlength="10"></textarea></label>';
     inp('systems', F.systems);
-    html += '<label><span>' + esc(F.service) + '</span><select name="service">' + F.services.map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('') + '</select></label>';
+    html += '<label><span>' + esc(F.service) + '</span><select name="service">' + SERVICES.map(function (s) { return '<option value="' + esc(s) + '">' + esc(s === 'Other' ? T.other : s) + '</option>'; }).join('') + '</select></label>';
     html += '<label><span>' + esc(F.urgency) + '</span><select name="urgency">' + ['low', 'medium', 'high', 'critical'].map(function (u) { return '<option value="' + u + '"' + (u === 'medium' ? ' selected' : '') + '>' + esc(F.urg[u]) + '</option>'; }).join('') + '</select></label>';
     inp('timeline', F.timeline); inp('budget', F.budget);
+    if (CFG.consent) html += '<label class="oaa-consent oaa-form-consent"><input type="checkbox" name="consent" value="1"' + (consented ? ' checked' : '') + ' required><span></span></label>';
     html += '<input class="oaa-hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true"><button type="submit" class="oaa-submit">' + esc(F.submit) + '</button><div class="oaa-form-msg" aria-live="polite"></div>';
     formBox.innerHTML = html;
+    if (CFG.consent) consentLabel(formBox.querySelector('.oaa-form-consent span'));
+    if (CFG.consent) formBox.querySelector('.oaa-form-consent input').addEventListener('change', function () {
+      consented = this.checked; consentRow.querySelector('input').checked = this.checked;
+      if (consented) store.set('ognivid_ai_consent', '1'); else store.del('ognivid_ai_consent');
+    });
     body.appendChild(formBox);
     formBox.scrollIntoView({ block: 'nearest' });
     formBox.addEventListener('submit', function (e) {
       e.preventDefault();
       var data = { lang: LANG, ts: ts };
-      Array.prototype.forEach.call(formBox.elements, function (x) { if (x.name) data[x.name] = x.value; });
+      Array.prototype.forEach.call(formBox.elements, function (x) { if (x.name && (x.type !== 'checkbox' || x.checked)) data[x.name] = x.value; });
       var b = formBox.querySelector('.oaa-submit'), msg = formBox.querySelector('.oaa-form-msg');
-      b.disabled = true; b.textContent = F.sending;
+      b.disabled = true; b.textContent = CFG.turnstile ? T.verifying : F.sending;
+      withToken(function (cf) {
+      data.cf = cf;
+      b.textContent = F.sending;
       fetch(CFG.rest + '/form', { method: 'POST', credentials: 'same-origin', headers: headers(), body: JSON.stringify(data) })
         .then(function (r) { return r.json(); })
         .then(function (d) {
+          if (cf) resetToken();
           if (d.ok) { formBox.remove(); formBox = null; done = true; store.set('ognivid_ai_done', '1'); bubble('bot', d.reply, true); addWaLink(); sw.hidden = true; }
           else { b.disabled = false; b.textContent = F.submit; msg.textContent = d.reply || T.err; }
         })
         .catch(function () { b.disabled = false; b.textContent = F.submit; msg.textContent = T.err; });
+      });
     });
   }
-  function showChat() { mode = 'chat'; if (formBox) formBox.hidden = true; form.hidden = false; sw.textContent = T.toForm; sw.hidden = false; ta.focus(); }
+  function showChat() { mode = 'chat'; if (formBox) formBox.hidden = true; form.hidden = false; consentRow.hidden = consented; sw.textContent = T.toForm; sw.hidden = false; ta.focus(); }
   sw.addEventListener('click', function () { if (mode === 'chat') showForm(); else showChat(); });
 
   panel.querySelector('.oaa-new').addEventListener('click', function () {
@@ -202,7 +282,7 @@
     if (formBox) { formBox.remove(); formBox = null; }
     showChat(); render(); ta.disabled = false;
   });
-  function open() { panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); root.classList.add('oaa-open'); if (!CFG.aiOn) showForm(); else ta.focus(); }
+  function open() { panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); root.classList.add('oaa-open'); if (!INLINE) loadTurnstile(); if (!CFG.aiOn) showForm(); else if (!INLINE) ta.focus(); }
   function close() { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); root.classList.remove('oaa-open'); }
   btn.addEventListener('click', function () { if (panel.hidden) open(); else close(); });
   panel.querySelector('.oaa-close').addEventListener('click', close);
@@ -210,4 +290,7 @@
 
   render();
   if (done) ta.disabled = true;
+  // Embedded chat: load Turnstile on the first interaction, not on page load.
+  panel.addEventListener('focusin', loadTurnstile);
+  if (INLINE) open();
 })();

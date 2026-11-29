@@ -5,7 +5,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Talks to the AI provider. Anthropic is called through the Messages API over HTTP
- * (wp_remote_post); other providers through an OpenAI-compatible chat endpoint.
+ * (wp_remote_post); other providers through an OpenAI-compatible chat endpoint; the
+ * "wordpress" provider uses the WordPress AI Client (WordPress 7.0+, Settings → Connectors).
  *
  * Every call returns:
  *   array( 'ok' => bool, 'text' => string, 'tool' => array|null ('id','name','input'),
@@ -25,6 +26,7 @@ class Ognivid_AI_Provider {
 	 */
 	public static function providers() {
 		return array(
+			'wordpress'  => array( 'label' => 'WordPress AI (uses the AI connection set up in WordPress 7.0+, no key needed here)', 'url' => '', 'models' => array(), 'keys' => '' ),
 			'anthropic'  => array( 'label' => 'Anthropic Claude (recommended)', 'url' => self::ANTHROPIC_URL, 'models' => array( 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5' ), 'keys' => 'console.anthropic.com → API Keys' ),
 			'openai'     => array( 'label' => 'OpenAI (ChatGPT models)', 'url' => 'https://api.openai.com/v1/chat/completions', 'models' => array(), 'keys' => 'platform.openai.com → API keys' ),
 			'gemini'     => array( 'label' => 'Google Gemini', 'url' => 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'models' => array(), 'keys' => 'aistudio.google.com → Get API key' ),
@@ -127,7 +129,47 @@ class Ognivid_AI_Provider {
 			$p .= "\n\nAdditional instructions from the site owner:\n" . trim( $o['instructions'] );
 		}
 		$p .= "\n\nThe visitor is browsing the " . ( 'id' === $lang ? 'Indonesian' : 'English' ) . ' version of the site; start in that language and switch if they write in another one.';
-		return $p;
+		/**
+		 * Filters the system prompt sent to the AI provider.
+		 *
+		 * @param string $p    System prompt.
+		 * @param string $lang Visitor language (en|id).
+		 */
+		return (string) apply_filters( 'ognivid_ai_system_prompt', $p, $lang );
+	}
+
+	/**
+	 * Whether the WordPress AI Client (WordPress 7.0+) is available and has a text model configured.
+	 *
+	 * @return bool
+	 */
+	public static function wordpress_ai_available() {
+		static $ok = null;
+		if ( null !== $ok ) {
+			return $ok;
+		}
+		$ok = false;
+		if ( function_exists( 'wp_ai_client_prompt' ) && function_exists( 'wp_supports_ai' ) && wp_supports_ai() ) {
+			$builder = wp_ai_client_prompt( 'ping' );
+			$ok      = (bool) $builder->is_supported_for_text_generation();
+		}
+		return $ok;
+	}
+
+	/**
+	 * Whether an AI provider is configured and can be called.
+	 *
+	 * @return bool
+	 */
+	public static function ready() {
+		$o = Ognivid_AI_Settings::get();
+		if ( 'off' === $o['provider'] ) {
+			return false;
+		}
+		if ( 'wordpress' === $o['provider'] ) {
+			return self::wordpress_ai_available();
+		}
+		return '' !== $o['api_key'];
 	}
 
 	/**
@@ -136,10 +178,60 @@ class Ognivid_AI_Provider {
 	 */
 	public static function call( $messages, $lang ) {
 		$o = Ognivid_AI_Settings::get();
-		if ( 'off' === $o['provider'] || '' === $o['api_key'] ) {
+		if ( ! self::ready() ) {
 			return self::fail( 'provider_off' );
 		}
+		if ( 'wordpress' === $o['provider'] ) {
+			return self::wordpress( $messages, $lang );
+		}
 		return 'anthropic' === $o['provider'] ? self::anthropic( $messages, $lang, $o ) : self::openai_compat( $messages, $lang, $o );
+	}
+
+	/**
+	 * WordPress AI Client. History is stored as Message::toArray() arrays and rebuilt with Message::fromArray().
+	 *
+	 * @param array  $messages History (arrays).
+	 * @param string $lang     en|id.
+	 * @return array
+	 */
+	private static function wordpress( $messages, $lang ) {
+		try {
+			$history = array();
+			foreach ( $messages as $m ) {
+				$history[] = \WordPress\AiClient\Messages\DTO\Message::fromArray( $m );
+			}
+			$builder = wp_ai_client_prompt()
+				->with_history( ...$history )
+				->using_system_instruction( self::system_prompt( $lang ) )
+				->using_max_tokens( 2500 )
+				->using_function_declarations( new \WordPress\AiClient\Tools\DTO\FunctionDeclaration( 'submit_project_brief', self::tool_description(), self::tool_schema() ) );
+			$result  = $builder->generate_text_result();
+			if ( is_wp_error( $result ) ) {
+				return self::fail( 'wordpress: ' . $result->get_error_message() );
+			}
+			$candidates = $result->getCandidates();
+			if ( $candidates && \WordPress\AiClient\Results\Enums\FinishReasonEnum::CONTENT_FILTER === $candidates[0]->getFinishReason()->value ) {
+				return self::fail( 'refusal', true );
+			}
+			$message = $result->toMessage();
+			$text    = '';
+			$tool    = null;
+			foreach ( $message->getParts() as $part ) {
+				$call = $part->getFunctionCall();
+				if ( $call && 'submit_project_brief' === $call->getName() ) {
+					$args = $call->getArgs();
+					if ( is_string( $args ) ) {
+						$args = json_decode( $args, true );
+					}
+					$tool = array( 'id' => (string) $call->getId(), 'name' => 'submit_project_brief', 'input' => is_array( $args ) ? $args : array() );
+				} elseif ( null !== $part->getText() && 'content' === $part->getChannel()->value ) {
+					$text .= ( '' === $text ? '' : "\n\n" ) . $part->getText();
+				}
+			}
+			return array( 'ok' => true, 'text' => trim( $text ), 'tool' => $tool, 'assistant' => $message->toArray(), 'error' => '', 'refusal' => false );
+		} catch ( \Throwable $e ) {
+			return self::fail( 'wordpress: ' . $e->getMessage() );
+		}
 	}
 
 	private static function fail( $err, $refusal = false ) {
@@ -208,12 +300,21 @@ class Ognivid_AI_Provider {
 
 	/** Build the user message in provider-native shape. */
 	public static function user_message( $text ) {
+		if ( 'wordpress' === Ognivid_AI_Settings::get( 'provider' ) && class_exists( '\WordPress\AiClient\Messages\DTO\UserMessage' ) ) {
+			$msg = new \WordPress\AiClient\Messages\DTO\UserMessage( array( new \WordPress\AiClient\Messages\DTO\MessagePart( $text ) ) );
+			return $msg->toArray();
+		}
 		return array( 'role' => 'user', 'content' => $text );
 	}
 
 	/** Tool error result so the model can correct itself (e.g. invalid email). */
 	public static function tool_error( $tool, $msg ) {
 		$o = Ognivid_AI_Settings::get();
+		if ( 'wordpress' === $o['provider'] ) {
+			$response = new \WordPress\AiClient\Tools\DTO\FunctionResponse( $tool['id'], $tool['name'], array( 'error' => $msg ) );
+			$message  = new \WordPress\AiClient\Messages\DTO\UserMessage( array( new \WordPress\AiClient\Messages\DTO\MessagePart( $response ) ) );
+			return $message->toArray();
+		}
 		if ( 'anthropic' === $o['provider'] ) {
 			return array( 'role' => 'user', 'content' => array( array( 'type' => 'tool_result', 'tool_use_id' => $tool['id'], 'is_error' => true, 'content' => $msg ) ) );
 		}

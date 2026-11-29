@@ -13,32 +13,49 @@ class Ognivid_AI_Chat {
 
 	const NS          = 'ognivid-ai/v1';
 	const SESSION_TTL = 7200; // 2 hours
+	const TURNSTILE   = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'; // phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent -- server-side Turnstile verification API call, not an offloaded asset.
+
+	/** True when the page contains the embedded chat (block or shortcode). */
+	private static $embedded = false;
 
 	public static function visible() {
+		$o       = Ognivid_AI_Settings::get();
+		$visible = ! ( empty( $o['enabled'] ) || is_admin() ) && ( empty( $o['test_mode'] ) || current_user_can( 'manage_options' ) );
+		/**
+		 * Filters whether the assistant is shown on the current page.
+		 *
+		 * @param bool $visible Visible.
+		 */
+		return (bool) apply_filters( 'ognivid_ai_widget_visible', $visible );
+	}
+
+	/** Whether Turnstile is configured. */
+	public static function turnstile_on() {
 		$o = Ognivid_AI_Settings::get();
-		if ( empty( $o['enabled'] ) || is_admin() ) {
-			return false;
-		}
-		if ( ! empty( $o['test_mode'] ) && ! current_user_can( 'manage_options' ) ) {
-			return false;
-		}
-		return true;
+		return '' !== $o['turnstile_site'] && '' !== $o['turnstile_secret'];
 	}
 
 	public static function enqueue() {
 		if ( ! self::visible() ) {
 			return;
 		}
-		$o = Ognivid_AI_Settings::get();
+		$o       = Ognivid_AI_Settings::get();
+		$privacy = function_exists( 'get_privacy_policy_url' ) ? get_privacy_policy_url() : '';
 		wp_enqueue_style( 'ognivid-ai-widget', OGNIVID_AI_URL . 'assets/widget.css', array(), OGNIVID_AI_VERSION );
 		wp_enqueue_script( 'ognivid-ai-widget', OGNIVID_AI_URL . 'assets/widget.js', array(), OGNIVID_AI_VERSION, true );
 		wp_localize_script(
 			'ognivid-ai-widget',
 			'ognividAiCfg',
 			array(
-				'rest'     => esc_url_raw( rest_url( self::NS ) ),
-				'position' => $o['position'],
-				'aiOn'     => 'off' !== $o['provider'] && '' !== $o['api_key'],
+				'rest'      => esc_url_raw( rest_url( self::NS ) ),
+				'position'  => $o['position'],
+				'aiOn'      => Ognivid_AI_Provider::ready(),
+				'services'  => array_values( array_merge( Ognivid_AI_Settings::services(), array( 'Other' ) ) ),
+				'consent'   => ! empty( $o['require_consent'] ),
+				'consentEn' => Ognivid_AI_Settings::consent_text( 'en' ),
+				'consentId' => Ognivid_AI_Settings::consent_text( 'id' ),
+				'privacy'   => $privacy ? esc_url_raw( $privacy ) : '',
+				'turnstile' => self::turnstile_on() ? $o['turnstile_site'] : '',
 				'maxChars' => (int) $o['max_chars'],
 				'wa'       => preg_replace( '/\D+/', '', $o['whatsapp'] ),
 				'test'     => ! empty( $o['test_mode'] ),
@@ -52,10 +69,78 @@ class Ognivid_AI_Chat {
 		);
 	}
 
+	/** Floating widget root (skipped on pages with the embedded chat). */
 	public static function render_root() {
-		if ( self::visible() ) {
+		if ( self::visible() && ! self::$embedded ) {
 			echo '<div id="oaa-root" data-no-translation></div>';
 		}
+	}
+
+	/**
+	 * Embedded chat: [ognivid_ai_assistant] shortcode and the OGNIVID AI Assistant block.
+	 *
+	 * @return string
+	 */
+	public static function render_embed() {
+		if ( ! self::visible() ) {
+			return '';
+		}
+		self::$embedded = true;
+		if ( ! wp_script_is( 'ognivid-ai-widget', 'enqueued' ) ) {
+			self::enqueue();
+		}
+		return '<div id="oaa-root" class="oaa-embed-root" data-oaa-inline="1" data-no-translation></div>';
+	}
+
+	/** Register the shortcode and block. */
+	public static function register_embed() {
+		add_shortcode( 'ognivid_ai_assistant', array( __CLASS__, 'render_embed' ) );
+		if ( function_exists( 'register_block_type' ) ) {
+			register_block_type( OGNIVID_AI_DIR . 'blocks/assistant', array( 'render_callback' => array( __CLASS__, 'render_embed' ) ) );
+		}
+	}
+
+	/**
+	 * Verify a Turnstile token (only when Turnstile is configured).
+	 *
+	 * @param WP_REST_Request $req Request.
+	 * @return bool
+	 */
+	private static function turnstile_ok( $req ) {
+		if ( ! self::turnstile_on() ) {
+			return true;
+		}
+		$token = sanitize_text_field( (string) $req->get_param( 'cf' ) );
+		if ( '' === $token ) {
+			return false;
+		}
+		$ip  = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+		$res = wp_remote_post(
+			self::TURNSTILE,
+			array(
+				'timeout' => 10,
+				'body'    => array(
+					'secret'   => Ognivid_AI_Settings::get( 'turnstile_secret' ),
+					'response' => $token,
+					'remoteip' => $ip,
+				),
+			)
+		);
+		if ( is_wp_error( $res ) ) {
+			return true; // Do not lose leads when Cloudflare is unreachable; the other limits still apply.
+		}
+		$data = json_decode( wp_remote_retrieve_body( $res ), true );
+		return ! empty( $data['success'] );
+	}
+
+	/**
+	 * Consent check (only when Settings → Privacy → Consent is on).
+	 *
+	 * @param WP_REST_Request $req Request.
+	 * @return bool
+	 */
+	private static function consent_ok( $req ) {
+		return empty( Ognivid_AI_Settings::get( 'require_consent' ) ) || '1' === (string) $req->get_param( 'consent' );
 	}
 
 	public static function routes() {
@@ -103,6 +188,8 @@ class Ognivid_AI_Chat {
 				'email'   => 'That email address doesn\'t look valid. Could you check it?',
 				'closed'  => 'This conversation is complete. Start a new chat if you want to send another request.',
 				'spam'    => 'Something went wrong. Please try again.',
+				'consent' => 'Please tick the consent box first.',
+				'verify'  => 'Please complete the security check and try again.',
 			),
 			'id' => array(
 				'limit'   => 'Batas pesan untuk saat ini sudah tercapai. Anda tetap bisa mengirim permintaan lewat formulir singkat di bawah.',
@@ -112,6 +199,8 @@ class Ognivid_AI_Chat {
 				'email'   => 'Alamat email tersebut sepertinya tidak valid. Bisa dicek kembali?',
 				'closed'  => 'Percakapan ini sudah selesai. Mulai chat baru jika ingin mengirim permintaan lain.',
 				'spam'    => 'Terjadi kesalahan. Silakan coba lagi.',
+				'consent' => 'Mohon centang kotak persetujuan terlebih dahulu.',
+				'verify'  => 'Mohon selesaikan pemeriksaan keamanan lalu coba lagi.',
 			),
 		);
 		return $m[ $lang ][ $key ];
@@ -147,7 +236,7 @@ class Ognivid_AI_Chat {
 		}
 		$text = mb_substr( $text, 0, (int) $o['max_chars'] );
 
-		if ( 'off' === $o['provider'] || '' === $o['api_key'] ) {
+		if ( ! Ognivid_AI_Provider::ready() ) {
 			return self::fallback( $lang, 'busy', $sid );
 		}
 		if ( self::bump( 'ognivid_ai_ip_' . self::ip_key() . '_' . gmdate( 'YmdH' ), HOUR_IN_SECONDS ) > (int) $o['hourly_per_ip'] ) {
@@ -156,13 +245,20 @@ class Ognivid_AI_Chat {
 
 		$s = $sid ? get_transient( 'ognivid_ai_s_' . $sid ) : false;
 		if ( ! is_array( $s ) || $s['provider'] !== $o['provider'] ) {
+			// New conversation: consent and Turnstile are checked once per conversation.
+			if ( ! self::consent_ok( $req ) ) {
+				return new WP_REST_Response( array( 'sid' => '', 'reply' => self::msg( $lang, 'consent' ), 'mode' => 'chat', 'done' => false, 'need' => 'consent' ), 200 );
+			}
+			if ( ! self::turnstile_ok( $req ) ) {
+				return new WP_REST_Response( array( 'sid' => '', 'reply' => self::msg( $lang, 'verify' ), 'mode' => 'chat', 'done' => false, 'need' => 'verify' ), 200 );
+			}
 			$daily = (int) get_transient( 'ognivid_ai_daily_' . wp_date( 'Ymd' ) );
 			if ( $daily >= (int) $o['daily_sessions'] ) {
 				return self::fallback( $lang, 'limit' );
 			}
 			set_transient( 'ognivid_ai_daily_' . wp_date( 'Ymd' ), $daily + 1, DAY_IN_SECONDS );
 			$sid = wp_generate_password( 24, false );
-			$s   = array( 'provider' => $o['provider'], 'messages' => array(), 'log' => array(), 'turns' => 0, 'done' => false, 'lang' => $lang );
+			$s   = array( 'provider' => $o['provider'], 'messages' => array(), 'log' => array(), 'turns' => 0, 'done' => false, 'lang' => $lang, 'consent' => '1' === (string) $req->get_param( 'consent' ) );
 		}
 		if ( $s['done'] ) {
 			return new WP_REST_Response( array( 'sid' => $sid, 'reply' => self::msg( $lang, 'closed' ), 'done' => true, 'mode' => 'chat' ), 200 );
@@ -203,7 +299,7 @@ class Ognivid_AI_Chat {
 				$s['messages'][] = Ognivid_AI_Provider::tool_error( $r['tool'], 'The customer name or email is missing or invalid. Ask the customer for a valid name and email address, then submit again.' );
 				continue;
 			}
-			$id = Ognivid_AI_Brief::submit( $brief, 'ai', self::transcript( $s ) );
+			$id = Ognivid_AI_Brief::submit( $brief, 'ai', self::transcript( $s ), array( 'consent' => ! empty( $s['consent'] ) ) );
 			if ( is_wp_error( $id ) ) {
 				$s['messages'][] = Ognivid_AI_Provider::tool_error( $r['tool'], 'Could not submit: ' . $id->get_error_message() );
 				continue;
@@ -241,8 +337,14 @@ class Ognivid_AI_Chat {
 		if ( '' !== (string) $req->get_param( 'website' ) || ( time() - (int) $req->get_param( 'ts' ) ) < 4 ) {
 			return new WP_REST_Response( array( 'ok' => false, 'reply' => self::msg( $lang, 'spam' ) ), 400 );
 		}
+		if ( ! self::consent_ok( $req ) ) {
+			return new WP_REST_Response( array( 'ok' => false, 'reply' => self::msg( $lang, 'consent' ) ), 400 );
+		}
 		if ( self::bump( 'ognivid_ai_form_' . self::ip_key() . '_' . gmdate( 'YmdH' ), HOUR_IN_SECONDS ) > 5 ) {
 			return new WP_REST_Response( array( 'ok' => false, 'reply' => self::msg( $lang, 'limit' ) ), 429 );
+		}
+		if ( ! self::turnstile_ok( $req ) ) {
+			return new WP_REST_Response( array( 'ok' => false, 'reply' => self::msg( $lang, 'verify' ), 'need' => 'verify' ), 400 );
 		}
 		$f     = function ( $k ) use ( $req ) {
 			return trim( sanitize_textarea_field( (string) $req->get_param( $k ) ) );
@@ -272,7 +374,7 @@ class Ognivid_AI_Chat {
 		if ( '' === $brief['customer']['name'] || ! is_email( $brief['customer']['email'] ) || mb_strlen( $problem ) < 10 ) {
 			return new WP_REST_Response( array( 'ok' => false, 'reply' => self::msg( $lang, 'email' ) ), 400 );
 		}
-		$id = Ognivid_AI_Brief::submit( $brief, 'form' );
+		$id = Ognivid_AI_Brief::submit( $brief, 'form', '', array( 'consent' => '1' === (string) $req->get_param( 'consent' ) ) );
 		if ( is_wp_error( $id ) ) {
 			return new WP_REST_Response( array( 'ok' => false, 'reply' => self::msg( $lang, 'spam' ) ), 500 );
 		}

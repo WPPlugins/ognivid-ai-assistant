@@ -14,3 +14,4 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 delete_option( 'ognivid_ai_settings' );
 delete_option( 'ognivid_ai_salt' );
 delete_option( 'ognivid_ai_db_version' );
+wp_clear_scheduled_hook( 'ognivid_ai_cleanup' );
