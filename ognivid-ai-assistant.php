@@ -3,7 +3,7 @@
  * Plugin Name: OGNIVID AI Assistant
  * Plugin URI: https://wordpress.org/plugins/ognivid-ai-assistant/
  * Description: AI intake assistant that interviews website visitors about their project and emails you a structured project brief (HTML + PDF). Works with Claude, OpenAI and other AI providers, with a no-AI form fallback.
- * Version: 2.1.0
+ * Version: 2.2.0
  * Author: Dimas Agung Prakasa
  * Author URI: https://diimasogan.github.io/
  * Requires at least: 6.0
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'OGNIVID_AI_VERSION', '2.1.0' );
+define( 'OGNIVID_AI_VERSION', '2.2.0' );
 define( 'OGNIVID_AI_FILE', __FILE__ );
 define( 'OGNIVID_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'OGNIVID_AI_URL', plugin_dir_url( __FILE__ ) );
@@ -70,3 +70,18 @@ add_filter( 'wp_privacy_personal_data_erasers', array( 'Ognivid_AI_Privacy', 'er
 add_action( 'admin_init', array( 'Ognivid_AI_Privacy', 'policy_content' ) );
 add_action( 'ognivid_ai_cleanup', array( 'Ognivid_AI_Brief', 'cleanup' ) );
 add_action( 'before_delete_post', array( 'Ognivid_AI_Brief', 'delete_files' ) );
+add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), 'ognivid_ai_action_links' );
+
+/**
+ * Settings link (and a Pro link while the add-on is not installed) on the Plugins screen.
+ *
+ * @param array $links Action links.
+ * @return array
+ */
+function ognivid_ai_action_links( $links ) {
+	array_unshift( $links, '<a href="' . esc_url( admin_url( 'options-general.php?page=ognivid-ai-assistant' ) ) . '">Settings</a>' );
+	if ( ! defined( 'OGNIVID_AI_PRO_VERSION' ) ) {
+		$links[] = '<a href="' . esc_url( Ognivid_AI_Settings::PRO_URL ) . '" target="_blank" rel="noopener" style="font-weight:600">Go Pro</a>';
+	}
+	return $links;
+}

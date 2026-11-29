@@ -4,7 +4,7 @@ Tags: ai, chatbot, lead generation, claude, openai
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.1.0
+Stable tag: 2.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -33,6 +33,8 @@ You receive the brief as an HTML email with a PDF attached, the customer receive
 * **Never loses a lead**: if no AI provider is configured, the provider fails, credit runs out or the daily limit is reached, visitors get a short form instead and you still receive the brief.
 * **Bilingual widget**: English and Indonesian, following the page language.
 * **Safeguards**: conversation history kept on the server, same-origin check, per-conversation, per-visitor and daily limits, honeypot on the form, test mode, and private PDF storage.
+
+**OGNIVID AI Assistant Pro** is an optional paid add-on (sold at [assets.ognivid.com](https://assets.ognivid.com/downloads/ognivid-ai-assistant-pro/)) with Telegram/Slack/Discord notifications, Google Sheets, a booking link after the brief, a conversion dashboard, lead scoring, CSV export, white-label emails and PDFs, industry interview templates and more. Everything in this plugin works without it.
 
 The plugin was built for [ognivid.com](https://ognivid.com/) and is free and open source. Source code, documentation and a live mockup: [github.com/diimasogan/ognivid-ai-assistant](https://github.com/diimasogan/ognivid-ai-assistant).
 
@@ -119,6 +121,11 @@ The chat widget is in English and Indonesian and follows the page language. The 
 
 == Changelog ==
 
+= 2.2.0 =
+* New: buttons after a brief is sent (used by add-ons, for example a booking link).
+* New: developer hooks `ognivid_ai_branding`, `ognivid_ai_done_actions`, `ognivid_ai_chat_started` and `ognivid_ai_widget_config`.
+* New: "Settings" link on the Plugins screen, and information about the optional Pro add-on.
+
 = 2.1.0 =
 * New: "WordPress AI" provider that uses the WordPress AI Client (WordPress 7.0+), with no separate API key.
 * New: OGNIVID AI Assistant block and `[ognivid_ai_assistant]` shortcode to embed the chat in a page.
@@ -147,6 +154,9 @@ The chat widget is in English and Indonesian and follows the page language. The 
 * First release.
 
 == Upgrade Notice ==
+
+= 2.2.0 =
+Adds hooks for add-ons and post-brief buttons. No changes to your settings or briefs.
 
 = 2.1.0 =
 Adds WordPress AI support, an embeddable block/shortcode, webhook, privacy tools and Turnstile. Existing settings and briefs are kept.

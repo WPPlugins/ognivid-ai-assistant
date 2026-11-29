@@ -57,3 +57,7 @@
 .oaa .oaa-new:hover,.oaa .oaa-close:hover{background:rgba(255,255,255,.12);color:#fff}
 .oaa .oaa-input button:hover,.oaa .oaa-submit:hover{background:var(--oaa-accent);color:var(--oaa-on-accent,#111)}
 .oaa .oaa-switch:hover{background:none;color:var(--oaa-ink)}
+.oaa-actions-done{display:flex;flex-wrap:wrap;gap:8px;align-self:flex-start;margin-top:4px}
+.oaa-act{display:inline-block;padding:8px 12px;border-radius:999px;text-decoration:none!important;font-weight:600;font-size:13px;border:1px solid var(--oaa-line);color:var(--oaa-ink)!important;background:#fff}
+.oaa-act-primary{background:var(--oaa-accent);border-color:var(--oaa-accent);color:var(--oaa-on-accent,#111)!important}
+.oaa-act-whatsapp{background:#25d366;border-color:#25d366;color:#fff!important}

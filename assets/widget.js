@@ -170,7 +170,27 @@
     history.forEach(function (h) { bubble(h[0], h[1], false); });
     if (done) addWaLink();
   }
+  // Buttons sent by the server after a brief (e.g. booking link); kept for the session.
+  function actionsList() { try { return JSON.parse(store.get('ognivid_ai_actions') || '[]'); } catch (e) { return []; } }
+  function addActions(list) {
+    if (list) store.set('ognivid_ai_actions', JSON.stringify(list));
+    list = actionsList();
+    var box = body.querySelector('.oaa-actions-done');
+    if (box) box.remove();
+    if (!list.length) return;
+    box = el('div', 'oaa-actions-done');
+    list.forEach(function (a) {
+      if (!/^https?:\/\//i.test(a.url || '')) return;
+      var link = el('a', 'oaa-act oaa-act-' + (a.style || 'default'), a.label);
+      link.href = a.url; link.target = '_blank'; link.rel = 'noopener';
+      box.appendChild(link);
+    });
+    body.appendChild(box);
+    body.scrollTop = body.scrollHeight;
+  }
   function addWaLink() {
+    if (actionsList().some(function (a) { return a.style === 'whatsapp'; })) { addActions(); return; }
+    addActions();
     if (!CFG.wa) return;
     var a = el('a', 'oaa-wa', T.wa);
     a.href = 'https://wa.me/' + CFG.wa;
@@ -212,7 +232,7 @@
         if (d.need === 'verify') { resetToken(); }
         if (d.sid) { sid = d.sid; store.set('ognivid_ai_sid', sid); consentRow.hidden = true; }
         if (d.reply) bubble('bot', d.reply, true);
-        if (d.done) { done = true; store.set('ognivid_ai_done', '1'); ta.disabled = true; addWaLink(); }
+        if (d.done) { done = true; store.set('ognivid_ai_done', '1'); ta.disabled = true; if (d.actions) store.set('ognivid_ai_actions', JSON.stringify(d.actions)); addWaLink(); }
         if (d.mode === 'form') showForm();
         if (!d.reply && !d.done) bubble('bot', T.err, false);
       })
@@ -267,7 +287,7 @@
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (cf) resetToken();
-          if (d.ok) { formBox.remove(); formBox = null; done = true; store.set('ognivid_ai_done', '1'); bubble('bot', d.reply, true); addWaLink(); sw.hidden = true; }
+          if (d.ok) { formBox.remove(); formBox = null; done = true; store.set('ognivid_ai_done', '1'); if (d.actions) store.set('ognivid_ai_actions', JSON.stringify(d.actions)); bubble('bot', d.reply, true); addWaLink(); sw.hidden = true; }
           else { b.disabled = false; b.textContent = F.submit; msg.textContent = d.reply || T.err; }
         })
         .catch(function () { b.disabled = false; b.textContent = F.submit; msg.textContent = T.err; });
@@ -278,7 +298,7 @@
   sw.addEventListener('click', function () { if (mode === 'chat') showForm(); else showChat(); });
 
   panel.querySelector('.oaa-new').addEventListener('click', function () {
-    sid = ''; history = []; done = false; store.del('ognivid_ai_sid'); store.del('ognivid_ai_hist'); store.del('ognivid_ai_done');
+    sid = ''; history = []; done = false; store.del('ognivid_ai_sid'); store.del('ognivid_ai_hist'); store.del('ognivid_ai_done'); store.del('ognivid_ai_actions');
     if (formBox) { formBox.remove(); formBox = null; }
     showChat(); render(); ta.disabled = false;
   });

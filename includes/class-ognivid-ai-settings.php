@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Ognivid_AI_Settings {
 
 	const OPTION     = 'ognivid_ai_settings';
+	const PRO_URL    = 'https://assets.ognivid.com/downloads/ognivid-ai-assistant-pro/';
 	const DB_VERSION = 3;
 
 	/**
@@ -170,7 +171,7 @@ class Ognivid_AI_Settings {
 	 * @return array
 	 */
 	public static function sanitize( $in ) {
-		$in  = is_array( $in ) ? wp_unslash( $in ) : array();
+		$in  = is_array( $in ) ? $in : array(); // options.php has already unslashed the value.
 		$old = self::get();
 		$d   = self::defaults();
 		$out = array();
@@ -389,6 +390,20 @@ class Ognivid_AI_Settings {
 				submit_button();
 				?>
 			</form>
+			<?php if ( ! defined( 'OGNIVID_AI_PRO_VERSION' ) ) : ?>
+				<div class="card" style="max-width:720px;margin-top:24px;border-left:4px solid <?php echo esc_attr( $o['accent'] ); ?>">
+					<h2 style="margin-top:0">OGNIVID AI Assistant Pro</h2>
+					<p>An optional add-on for teams that want more from every lead. Everything above keeps working without it.</p>
+					<ul style="list-style:disc;padding-left:20px">
+						<li>Telegram, Slack and Discord notifications, and Google Sheets rows for every brief</li>
+						<li>Booking link (Cal.com, Calendly, Google Calendar) and a pre-filled WhatsApp button after the brief</li>
+						<li>Conversion dashboard, lead scoring and CSV export</li>
+						<li>Your logo, colours and footer on emails and PDFs</li>
+						<li>Industry interview templates, required questions, answers from your own pages, follow-up reminders and page rules</li>
+					</ul>
+					<p><a class="button button-primary" href="<?php echo esc_url( self::PRO_URL ); ?>" target="_blank" rel="noopener">Learn about Pro</a></p>
+				</div>
+			<?php endif; ?>
 			<h2 class="title">Embed the chat in a page</h2>
 			<p>Besides the floating button, you can place the chat inside any page with the <strong>OGNIVID AI Assistant</strong> block or the shortcode <code>[ognivid_ai_assistant]</code>. The floating button is hidden on pages that contain the embedded chat.</p>
 		</div>

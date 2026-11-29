@@ -43,30 +43,32 @@ class Ognivid_AI_Chat {
 		$privacy = function_exists( 'get_privacy_policy_url' ) ? get_privacy_policy_url() : '';
 		wp_enqueue_style( 'ognivid-ai-widget', OGNIVID_AI_URL . 'assets/widget.css', array(), OGNIVID_AI_VERSION );
 		wp_enqueue_script( 'ognivid-ai-widget', OGNIVID_AI_URL . 'assets/widget.js', array(), OGNIVID_AI_VERSION, true );
-		wp_localize_script(
-			'ognivid-ai-widget',
-			'ognividAiCfg',
-			array(
-				'rest'      => esc_url_raw( rest_url( self::NS ) ),
-				'position'  => $o['position'],
-				'aiOn'      => Ognivid_AI_Provider::ready(),
-				'services'  => array_values( array_merge( Ognivid_AI_Settings::services(), array( 'Other' ) ) ),
-				'consent'   => ! empty( $o['require_consent'] ),
-				'consentEn' => Ognivid_AI_Settings::consent_text( 'en' ),
-				'consentId' => Ognivid_AI_Settings::consent_text( 'id' ),
-				'privacy'   => $privacy ? esc_url_raw( $privacy ) : '',
-				'turnstile' => self::turnstile_on() ? $o['turnstile_site'] : '',
-				'maxChars' => (int) $o['max_chars'],
-				'wa'       => preg_replace( '/\D+/', '', $o['whatsapp'] ),
-				'test'     => ! empty( $o['test_mode'] ),
-				'brand'    => $o['business_name'],
-				'accent'   => $o['accent'],
-				'helloEn'  => $o['greeting_en'],
-				'helloId'  => $o['greeting_id'],
-				// Only logged-in users get a REST nonce (needed for test mode); public cached pages never carry one.
-				'nonce'    => is_user_logged_in() ? wp_create_nonce( 'wp_rest' ) : '',
-			)
+		$cfg = array(
+			'rest'      => esc_url_raw( rest_url( self::NS ) ),
+			'position'  => $o['position'],
+			'aiOn'      => Ognivid_AI_Provider::ready(),
+			'services'  => array_values( array_merge( Ognivid_AI_Settings::services(), array( 'Other' ) ) ),
+			'consent'   => ! empty( $o['require_consent'] ),
+			'consentEn' => Ognivid_AI_Settings::consent_text( 'en' ),
+			'consentId' => Ognivid_AI_Settings::consent_text( 'id' ),
+			'privacy'   => $privacy ? esc_url_raw( $privacy ) : '',
+			'turnstile' => self::turnstile_on() ? $o['turnstile_site'] : '',
+			'maxChars' => (int) $o['max_chars'],
+			'wa'       => preg_replace( '/\D+/', '', $o['whatsapp'] ),
+			'test'     => ! empty( $o['test_mode'] ),
+			'brand'    => $o['business_name'],
+			'accent'   => $o['accent'],
+			'helloEn'  => $o['greeting_en'],
+			'helloId'  => $o['greeting_id'],
+			// Only logged-in users get a REST nonce (needed for test mode); public cached pages never carry one.
+			'nonce'    => is_user_logged_in() ? wp_create_nonce( 'wp_rest' ) : '',
 		);
+		/**
+		 * Filters the widget configuration passed to the browser.
+		 *
+		 * @param array $cfg Widget configuration.
+		 */
+		wp_localize_script( 'ognivid-ai-widget', 'ognividAiCfg', (array) apply_filters( 'ognivid_ai_widget_config', $cfg ) );
 	}
 
 	/** Floating widget root (skipped on pages with the embedded chat). */
@@ -258,6 +260,13 @@ class Ognivid_AI_Chat {
 			}
 			set_transient( 'ognivid_ai_daily_' . wp_date( 'Ymd' ), $daily + 1, DAY_IN_SECONDS );
 			$sid = wp_generate_password( 24, false );
+			/**
+			 * Fires when a new AI conversation starts.
+			 *
+			 * @param string $sid  Session ID.
+			 * @param string $lang Visitor language (en|id).
+			 */
+			do_action( 'ognivid_ai_chat_started', $sid, $lang );
 			$s   = array( 'provider' => $o['provider'], 'messages' => array(), 'log' => array(), 'turns' => 0, 'done' => false, 'lang' => $lang, 'consent' => '1' === (string) $req->get_param( 'consent' ) );
 		}
 		if ( $s['done'] ) {
@@ -271,8 +280,9 @@ class Ognivid_AI_Chat {
 		$s['messages'][] = Ognivid_AI_Provider::user_message( $text );
 		$s['log'][]      = array( 'user', $text );
 
-		$reply = '';
-		$done  = false;
+		$reply   = '';
+		$done    = false;
+		$actions = array();
 		for ( $i = 0; $i < 3; $i++ ) { // at most 2 self-corrections (e.g. invalid email)
 			$r = Ognivid_AI_Provider::call( $s['messages'], $s['lang'] );
 			if ( ! $r['ok'] ) {
@@ -308,13 +318,45 @@ class Ognivid_AI_Chat {
 			$s['done'] = true;
 			$reply     = sprintf( self::msg( $brief['language'], 'done' ), $brief['customer']['name'], get_post_meta( $id, '_ognivid_ai_ref', true ), $brief['customer']['email'], $o['business_name'] );
 			$s['log'][] = array( 'assistant', $reply );
+			$actions    = self::done_actions( $id, $brief );
 			break;
 		}
 		set_transient( 'ognivid_ai_s_' . $sid, $s, self::SESSION_TTL );
 		if ( '' === $reply ) {
 			$reply = 'id' === $lang ? 'Bisa dijelaskan sedikit lagi?' : 'Could you tell me a bit more?';
 		}
-		return new WP_REST_Response( array( 'sid' => $sid, 'reply' => $reply, 'done' => $done, 'mode' => 'chat' ), 200 );
+		return new WP_REST_Response( array( 'sid' => $sid, 'reply' => $reply, 'done' => $done, 'mode' => 'chat', 'actions' => $actions ), 200 );
+	}
+
+	/**
+	 * Buttons shown to the visitor after a brief is sent (for example a booking link).
+	 *
+	 * @param int   $post_id Brief post ID.
+	 * @param array $brief   Normalized brief.
+	 * @return array[] Each: label, url, style (primary|whatsapp|default).
+	 */
+	private static function done_actions( $post_id, $brief ) {
+		/**
+		 * Filters the buttons shown after a brief is sent.
+		 *
+		 * @param array $actions List of array( 'label' => string, 'url' => string, 'style' => 'primary'|'whatsapp'|'default' ).
+		 * @param int   $post_id Brief post ID.
+		 * @param array $brief   Normalized brief.
+		 */
+		$actions = (array) apply_filters( 'ognivid_ai_done_actions', array(), $post_id, $brief );
+		$out     = array();
+		foreach ( $actions as $a ) {
+			$url = isset( $a['url'] ) ? esc_url_raw( (string) $a['url'], array( 'https', 'http' ) ) : '';
+			if ( '' === $url || empty( $a['label'] ) ) {
+				continue;
+			}
+			$out[] = array(
+				'label' => sanitize_text_field( (string) $a['label'] ),
+				'url'   => $url,
+				'style' => isset( $a['style'] ) && in_array( $a['style'], array( 'primary', 'whatsapp' ), true ) ? $a['style'] : 'default',
+			);
+		}
+		return array_slice( $out, 0, 3 );
 	}
 
 	/** Same visibility rule as the widget, evaluated for REST calls (cookie auth may be absent). */
@@ -378,6 +420,6 @@ class Ognivid_AI_Chat {
 		if ( is_wp_error( $id ) ) {
 			return new WP_REST_Response( array( 'ok' => false, 'reply' => self::msg( $lang, 'spam' ) ), 500 );
 		}
-		return new WP_REST_Response( array( 'ok' => true, 'reply' => sprintf( self::msg( $lang, 'done' ), $brief['customer']['name'], get_post_meta( $id, '_ognivid_ai_ref', true ), $brief['customer']['email'], $o['business_name'] ) ), 200 );
+		return new WP_REST_Response( array( 'ok' => true, 'reply' => sprintf( self::msg( $lang, 'done' ), $brief['customer']['name'], get_post_meta( $id, '_ognivid_ai_ref', true ), $brief['customer']['email'], $o['business_name'] ), 'actions' => self::done_actions( $id, Ognivid_AI_Brief::normalize( $brief ) ) ), 200 );
 	}
 }

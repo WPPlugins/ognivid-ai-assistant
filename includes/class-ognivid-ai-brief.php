@@ -97,6 +97,34 @@ class Ognivid_AI_Brief {
 		);
 	}
 
+	/**
+	 * Branding used in emails, PDFs and references. Add-ons (white-label) can change it.
+	 *
+	 * @return array{name:string,accent:string,header_bg:string,logo:string,footer:string,ref_prefix:string}
+	 */
+	public static function branding() {
+		$o = Ognivid_AI_Settings::get();
+		$b = array(
+			'name'       => (string) $o['business_name'],
+			'accent'     => (string) $o['accent'],
+			'header_bg'  => '#111111',
+			'logo'       => '',
+			'footer'     => '',
+			'ref_prefix' => 'OGN',
+		);
+		/**
+		 * Filters the branding of brief emails, PDFs and reference numbers.
+		 *
+		 * @param array $b name, accent, header_bg (hex), logo (image URL, email only), footer (text), ref_prefix.
+		 */
+		$b = wp_parse_args( (array) apply_filters( 'ognivid_ai_branding', $b ), $b );
+		$b['accent']     = sanitize_hex_color( $b['accent'] ) ? $b['accent'] : '#7cff3b';
+		$b['header_bg']  = sanitize_hex_color( $b['header_bg'] ) ? $b['header_bg'] : '#111111';
+		$b['ref_prefix'] = preg_replace( '/[^A-Z0-9]/', '', strtoupper( (string) $b['ref_prefix'] ) );
+		$b['ref_prefix'] = '' !== $b['ref_prefix'] ? substr( $b['ref_prefix'], 0, 8 ) : 'OGN';
+		return $b;
+	}
+
 	/** Labels in the brief's language. */
 	public static function t( $lang ) {
 		$bn   = Ognivid_AI_Settings::get( 'business_name' );
@@ -153,7 +181,7 @@ class Ognivid_AI_Brief {
 		if ( is_wp_error( $post_id ) ) {
 			return $post_id;
 		}
-		$ref = 'OGN-' . wp_date( 'ymd' ) . '-' . $post_id;
+		$ref = self::branding()['ref_prefix'] . '-' . wp_date( 'ymd' ) . '-' . $post_id;
 		update_post_meta( $post_id, '_ognivid_ai_brief', wp_slash( wp_json_encode( $b ) ) );
 		update_post_meta( $post_id, '_ognivid_ai_source', $source );
 		update_post_meta( $post_id, '_ognivid_ai_ref', $ref );
@@ -272,7 +300,9 @@ class Ognivid_AI_Brief {
 		$email = esc_html( $c['email'] );
 		$wa    = preg_replace( '/\D+/', '', $c['phone'] );
 		$h     = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#111827;max-width:680px">';
-		$h    .= '<div style="background:#111111;color:#fff;padding:18px 22px;border-radius:10px 10px 0 0"><div style="font-size:12px;letter-spacing:2px;color:' . esc_attr( Ognivid_AI_Settings::get( 'accent' ) ) . '">' . esc_html( strtoupper( Ognivid_AI_Settings::get( 'business_name' ) ) ) . '</div><div style="font-size:20px;font-weight:bold;margin-top:4px">' . esc_html( $t['doc'] ) . ': ' . esc_html( $b['title'] ) . '</div></div>';
+		$br    = self::branding();
+		$logo  = $br['logo'] ? '<img src="' . esc_url( $br['logo'] ) . '" alt="' . esc_attr( $br['name'] ) . '" style="display:block;max-height:40px;max-width:180px;margin-bottom:10px">' : '';
+		$h    .= '<div style="background:' . esc_attr( $br['header_bg'] ) . ';color:#fff;padding:18px 22px;border-radius:10px 10px 0 0">' . $logo . '<div style="font-size:12px;letter-spacing:2px;color:' . esc_attr( $br['accent'] ) . '">' . esc_html( strtoupper( $br['name'] ) ) . '</div><div style="font-size:20px;font-weight:bold;margin-top:4px">' . esc_html( $t['doc'] ) . ': ' . esc_html( $b['title'] ) . '</div></div>';
 		$h    .= '<div style="border:1px solid #e5e7eb;border-top:0;padding:4px 22px 22px;border-radius:0 0 10px 10px">';
 		$h    .= '<table style="width:100%;border-collapse:collapse;margin-top:12px;font-size:13px">';
 		$h    .= $row( $t['ref'], esc_html( $ref ) ) . $row( $t['date'], esc_html( wp_date( 'j F Y, H:i' ) ) ) . $row( $t['source'], esc_html( 'form' === $source ? $t['form'] : $t['ai'] ) );
@@ -288,6 +318,9 @@ class Ognivid_AI_Brief {
 		$h    .= $sec( $t['services'], self::list_html( $b['suggested_services'], $t['none'] ) );
 		$h    .= $sec( $t['reco'], $p( $b['initial_recommendation'] ) );
 		$h    .= $sec( $t['questions'], self::list_html( $b['open_questions'], $t['none'] ) );
+		if ( '' !== trim( $br['footer'] ) ) {
+			$h .= '<p style="margin:22px 0 0;font-size:12px;color:#6b7280;white-space:pre-line">' . esc_html( $br['footer'] ) . '</p>';
+		}
 		$h    .= '</div></div>';
 		return $h;
 	}
@@ -333,8 +366,10 @@ class Ognivid_AI_Brief {
 		try {
 			$t   = self::t( $b['language'] );
 			$c   = $b['customer'];
-			$bn  = Ognivid_AI_Settings::get( 'business_name' );
-			$rgb = sscanf( Ognivid_AI_Settings::get( 'accent' ), '#%02x%02x%02x' );
+			$br  = self::branding();
+			$bn  = $br['name'];
+			$rgb = sscanf( $br['accent'], '#%02x%02x%02x' );
+			$bg  = sscanf( $br['header_bg'], '#%02x%02x%02x' );
 			$ink = array( 17, 24, 39 );
 			$mut = array( 107, 114, 128 );
 			$pdf = new Ognivid_AI_PDF( $bn . ' ' . $t['doc'] . ' ' . $ref, $bn );
@@ -343,7 +378,7 @@ class Ognivid_AI_Brief {
 			$pdf->add_page();
 
 			// Header band.
-			$pdf->color( array( 17, 17, 17 ), 'fill' );
+			$pdf->color( array( (int) $bg[0], (int) $bg[1], (int) $bg[2] ), 'fill' );
 			$pdf->rect( 0, 0, 210, 34 );
 			$pdf->color( array( (int) $rgb[0], (int) $rgb[1], (int) $rgb[2] ) );
 			$pdf->font( 'B', 9 );
@@ -424,6 +459,12 @@ class Ognivid_AI_Brief {
 			$para( $b['initial_recommendation'] );
 			$h2( $t['questions'] );
 			$list( $b['open_questions'] );
+			if ( '' !== trim( $br['footer'] ) ) {
+				$pdf->y += 6;
+				$pdf->font( '', 8 );
+				$pdf->color( $mut );
+				$pdf->para( $x, $w, $br['footer'], 4.4 );
+			}
 
 			$dir  = self::ensure_storage();
 			$file = $dir . '/brief-' . $post_id . '-' . wp_generate_password( 10, false ) . '.pdf';
